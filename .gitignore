@@ -1,0 +1,13 @@
+node_modules
+dist
+artifacts
+cache
+deployments
+.env
+.env.local
+.DS_Store
+*.log
+typechain-types
+coverage
+coverage.json
+*.zip
