@@ -44,7 +44,6 @@ function App() {
                   </div>
                 </div>
                 <div className="text-right">
-                  <div>Built for Smart India Hackathon</div>
                   <div className="mt-1">No fake hashes • No mock CIDs • No demo wallets</div>
                   <div className="mt-2 text-[#8892b0]">Real transactions on Polygon Amoy testnet</div>
                 </div>

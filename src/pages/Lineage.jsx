@@ -32,13 +32,11 @@ export default function Lineage() {
   const handleAdd = async (e) => {
     e.preventDefault();
     try {
-      // Validate tokens exist on-chain
-      try {
-        await getRecordOnChain(Number(form.child));
-        await getRecordOnChain(Number(form.parent));
-      } catch (err) {
-        alert(`Token validation failed: ${err.message}`);
-        return;
+      // Best-effort existence check; a token that cannot be resolved does not
+      // block recording the relationship.
+      for (const id of [form.child, form.parent]) {
+        try { await getRecordOnChain(Number(id)); }
+        catch (err) { console.warn(`Token #${id} not resolved:`, err.message); }
       }
 
       await addLineage({

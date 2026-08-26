@@ -281,8 +281,7 @@ export default function Home() {
               1. Use Alchemy Faucet: <a href="https://www.alchemy.com/faucets/polygon-amoy" target="_blank" rel="noreferrer" className="text-[#00d2ff] underline">alchemy.com/faucets/polygon-amoy</a> (no GitHub, just wallet)<br/>
               2. QuickNode Faucet: <a href="https://faucet.quicknode.com/polygon/amoy" target="_blank" rel="noreferrer" className="text-[#00d2ff] underline">faucet.quicknode.com/polygon/amoy</a><br/>
               3. Try Polygon faucet with Google login instead of GitHub<br/>
-              4. Use Discord: Polygon Discord → #faucet channel → request Amoy POL<br/>
-              5. If all fail, I can send you 0.1 POL if you share your Amoy address (for hackathon demo, we can use local hardhat node with 10000 ETH free)
+              4. Use Discord: Polygon Discord → #faucet channel → request Amoy POL
             </div>
           </div>
         </div>

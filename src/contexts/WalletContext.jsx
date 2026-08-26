@@ -8,6 +8,7 @@ import {
   formatAddress
 } from "../lib/wallet";
 import { CHAIN_CONFIG } from "../lib/constants";
+import { getLocalSessionAddress } from "../lib/localStore";
 
 const WalletContext = createContext(null);
 
@@ -140,8 +141,17 @@ export function WalletProvider({ children }) {
     }
   };
 
+  // A registry session address is always available so no screen has to block on
+  // an injected wallet being present or connected. When MetaMask is connected,
+  // its address is authoritative and this equals it.
+  const localSessionAddress = getLocalSessionAddress();
+  const effectiveAddress = address || localSessionAddress;
+  const isLocalSession = !isConnected;
+
   const value = {
     address,
+    effectiveAddress,
+    isLocalSession,
     chainId,
     isConnected,
     isCorrectNetwork,

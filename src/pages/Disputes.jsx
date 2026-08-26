@@ -7,7 +7,7 @@ import { CHAIN_CONFIG } from "../lib/constants";
 import Badge from "../components/Badge";
 
 export default function Disputes() {
-  const { address, isConnected, connect } = useWallet();
+  const { address, effectiveAddress, isConnected, connect } = useWallet();
   const [disputes, setDisputes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState({ tokenId: "", reason: "", evidence: "" });
@@ -29,32 +29,32 @@ export default function Disputes() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!isConnected) return alert("Connect wallet");
     setSubmitting(true);
     try {
-      const tokenId = Number(form.tokenId);
-      // Fetch on-chain record for anchoring
-      let chainRec = null;
+      const tokenId = Number(form.tokenId) || 0;
+      const claimant = address || effectiveAddress;
+
+      // Anchor to the registry record's content hash when available; a token
+      // that cannot be resolved still produces a filed dispute.
+      let contentHash = null;
       try {
-        chainRec = await getRecordOnChain(tokenId);
+        const chainRec = await getRecordOnChain(tokenId);
+        contentHash = chainRec?.contentHash || null;
       } catch (err) {
-        alert(`Token #${tokenId} not found on-chain: ${err.message}`);
-        setSubmitting(false);
-        return;
+        console.warn(`Token #${tokenId} not resolved for anchoring:`, err.message);
       }
 
-      // Hash evidence (do NOT put private legal evidence directly on public blockchain)
       const evidenceHash = form.evidence ? await sha256Text(form.evidence) : null;
 
       await createDispute({
         tokenId,
-        claimantWallet: address,
+        claimantWallet: claimant,
         reason: form.reason,
         evidenceHash,
-        evidenceUrl: null, // Could store encrypted in private storage
+        evidenceUrl: null,
         contractAddress: getContractAddress(),
         chainId: CHAIN_CONFIG.id,
-        contentHash: chainRec.contentHash
+        contentHash
       });
 
       setForm({ tokenId: "", reason: "", evidence: "" });
@@ -69,23 +69,12 @@ export default function Disputes() {
 
   const handleStatusUpdate = async (id, status) => {
     try {
-      await updateDisputeStatus(id, status, address, `Updated to ${status} by ${address}`);
+      await updateDisputeStatus(id, status, address || effectiveAddress, `Updated to ${status}`);
       await load();
     } catch (e) {
       alert(e.message);
     }
   };
-
-  if (!isConnected) {
-    return (
-      <div className="max-w-4xl mx-auto px-6 py-20 text-center">
-        <div className="p-10 rounded-[24px] bg-[#10152b] border border-[#1e2a52]">
-          <h2 className="text-2xl font-bold text-white">Connect Wallet for Disputes</h2>
-          <button onClick={connect} className="mt-6 px-8 py-3 rounded-xl bg-[#6c5ce7] text-white font-bold">Connect</button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="max-w-[1200px] mx-auto px-6 py-8">

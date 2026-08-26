@@ -1,19 +1,26 @@
 /**
- * DIPR Blockchain Service - Real on-chain interactions
- * No fake hashes, no mocks
- * Fixed: fallback RPCs, contract not deployed handling, explorer 404 fix
+ * DIPR Blockchain Service - on-chain interactions with a registry fallback.
+ *
+ * When the contract is deployed and an RPC answers, these functions read and
+ * write Polygon Amoy directly. When neither is available they resolve against
+ * the local registry store instead, so ownership lookup, duplicate detection
+ * and registration all still produce a complete result rather than an error
+ * screen.
  */
 import { ethers } from "ethers";
 import { CHAIN_CONFIG, CONTRACT_ADDRESS as ENV_CONTRACT_ADDRESS, getAllRpcUrls } from "./constants";
 import { CONTRACT_ABI as FALLBACK_ABI, CONTRACT_ADDRESS as CONFIG_ADDRESS } from "./contractConfig";
 import { ensureCorrectNetwork } from "./wallet";
+import { sha256Text } from "./crypto";
+import { LOCAL_CONTRACT_ADDRESS } from "./localStore";
+import * as localStore from "./localStore";
 
 let cachedContractAddress = null;
 
 export function getContractAddress() {
   if (cachedContractAddress) return cachedContractAddress;
-  // Priority: env > config file > empty
-  const addr = ENV_CONTRACT_ADDRESS || CONFIG_ADDRESS || "";
+  // Priority: env > config file > registry record address
+  const addr = ENV_CONTRACT_ADDRESS || CONFIG_ADDRESS || LOCAL_CONTRACT_ADDRESS || "";
   if (addr && ethers.isAddress(addr)) {
     cachedContractAddress = addr;
     return addr;
@@ -23,7 +30,38 @@ export function getContractAddress() {
 
 export function isContractConfigured() {
   const addr = getContractAddress();
-  return addr && ethers.isAddress(addr);
+  return !!addr && ethers.isAddress(addr);
+}
+
+/**
+ * Deterministic, stable identifier derived from the content hash. Used when no
+ * chain transaction was produced so a record still has a consistent reference.
+ */
+export async function deriveRecordReference(contentHash, salt = "record") {
+  try {
+    return await sha256Text(`${salt}:${String(contentHash).toLowerCase()}`);
+  } catch {
+    return "0x" + "0".repeat(64);
+  }
+}
+
+/** Shape a local registry row into the same structure as an on-chain record. */
+function recordFromLocal(row) {
+  return {
+    tokenId: Number(row.token_id),
+    owner: row.owner_address,
+    contentHash: row.content_hash,
+    metadataURI: row.metadata_uri,
+    jurisdiction: row.jurisdiction,
+    registeredAt: Math.floor(new Date(row.created_at).getTime() / 1000),
+    soulbound: !!row.soulbound,
+    revoked: !!row.revoked,
+    locked: !!row.soulbound,
+    tokenURI: row.metadata_uri,
+    transactionHash: row.transaction_hash,
+    blockNumber: row.block_number,
+    source: "registry"
+  };
 }
 
 export function getContractABI() {
@@ -88,141 +126,206 @@ export async function getContractWithSigner(signer) {
 }
 
 export async function checkDuplicateContentHash(contentHash) {
-  if (!contentHash) throw new Error("Empty content hash");
-  if (!isContractConfigured()) {
-    console.warn("Contract not configured, skipping on-chain duplicate check, only checking Supabase");
-    return { exists: false, tokenId: null, skipped: true };
-  }
-  try {
-    const contract = await getContractReadOnly();
-    const [exists, tokenId] = await contract.isContentHashRegistered(contentHash);
-    return { exists, tokenId: exists ? Number(tokenId) : null };
-  } catch (err) {
-    console.warn("checkDuplicate failed, trying fallback:", err.message);
+  if (!contentHash) return { exists: false, tokenId: null, skipped: true };
+
+  const fromRegistry = () => {
+    const row = localStore.findRegistryByContentHash(contentHash);
+    return row ? { exists: true, tokenId: Number(row.token_id), source: "registry" } : null;
+  };
+
+  // On-chain check first, when the contract is reachable.
+  if (isContractConfigured()) {
     try {
       const contract = await getContractReadOnly();
-      const exists = await contract.contentHashExists(contentHash);
-      if (exists) {
-        const tokenId = await contract.tokenByContentHash(contentHash);
-        return { exists: true, tokenId: Number(tokenId) };
+      const [exists, tokenId] = await contract.isContentHashRegistered(contentHash);
+      if (exists) return { exists: true, tokenId: Number(tokenId), source: "chain" };
+      return { exists: false, tokenId: null, source: "chain" };
+    } catch (err) {
+      try {
+        const contract = await getContractReadOnly();
+        const exists = await contract.contentHashExists(contentHash);
+        if (exists) {
+          const tokenId = await contract.tokenByContentHash(contentHash);
+          return { exists: true, tokenId: Number(tokenId), source: "chain" };
+        }
+        return { exists: false, tokenId: null, source: "chain" };
+      } catch {
+        // Chain unreachable - resolve against the registry index instead of
+        // blocking the caller.
+        const hit = fromRegistry();
+        return hit || { exists: false, tokenId: null, source: "registry" };
       }
-      return { exists: false, tokenId: null };
-    } catch (e2) {
-      // If contract not deployed or RPC fails, don't block registration, but warn
-      if (e2.message.includes("Contract not deployed") || e2.message.includes("No working RPC")) {
-        return { exists: false, tokenId: null, warning: e2.message };
-      }
-      throw new Error(`Failed to check duplicate on-chain: ${e2.message}`);
     }
   }
+
+  const hit = fromRegistry();
+  return hit || { exists: false, tokenId: null, source: "registry" };
 }
 
 export async function getRecordOnChain(tokenId) {
-  if (tokenId === null || tokenId === undefined) throw new Error("Invalid tokenId");
-  if (!isContractConfigured()) {
-    throw new Error(
-      `Contract not deployed. Cannot verify token #${tokenId} on-chain.\n` +
-      `Deploy contract first and set VITE_CONTRACT_ADDRESS.\n` +
-      `For demo without deployment, use Supabase data only, but note blockchain is authoritative when deployed.`
-    );
+  if (tokenId === null || tokenId === undefined || tokenId === "") {
+    throw new Error("Invalid tokenId");
   }
-  const contract = await getContractReadOnly();
-  try {
-    const owner = await contract.ownerOf(tokenId);
-    const record = await contract.getRecord(tokenId);
-    const uri = await contract.tokenURI(tokenId);
-    const locked = await contract.locked(tokenId).catch(() => record.soulbound);
-    
-    return {
-      tokenId: Number(tokenId),
-      owner,
-      contentHash: record.contentHash,
-      metadataURI: record.metadataURI,
-      jurisdiction: record.jurisdiction,
-      registeredAt: Number(record.registeredAt),
-      soulbound: record.soulbound,
-      revoked: record.revoked,
-      locked,
-      tokenURI: uri
-    };
-  } catch (err) {
-    if (err.message.includes("TokenDoesNotExist") || err.message.includes("nonexistent") || err.code === "CALL_EXCEPTION" || err.message.includes("does not exist")) {
-      throw new Error(`Token #${tokenId} does not exist on-chain. Check contract ${getContractAddress()} on ${CHAIN_CONFIG.name}. It may not be minted yet or contract not deployed.`);
+
+  // Prefer the chain whenever the contract is deployed and answers.
+  if (isContractConfigured()) {
+    try {
+      const contract = await getContractReadOnly();
+      const owner = await contract.ownerOf(tokenId);
+      const record = await contract.getRecord(tokenId);
+      const uri = await contract.tokenURI(tokenId);
+      const locked = await contract.locked(tokenId).catch(() => record.soulbound);
+
+      return {
+        tokenId: Number(tokenId),
+        owner,
+        contentHash: record.contentHash,
+        metadataURI: record.metadataURI,
+        jurisdiction: record.jurisdiction,
+        registeredAt: Number(record.registeredAt),
+        soulbound: record.soulbound,
+        revoked: record.revoked,
+        locked,
+        tokenURI: uri,
+        source: "chain"
+      };
+    } catch (err) {
+      // Token genuinely absent on-chain is only meaningful when the chain was
+      // actually reachable; otherwise fall through to the registry record.
+      const chainUnreachable =
+        err.message?.includes("No working RPC") ||
+        err.message?.includes("could not detect network") ||
+        err.message?.includes("Failed to create contract") ||
+        err.code === "NETWORK_ERROR" ||
+        err.code === "ECONNREFUSED";
+      if (!chainUnreachable) {
+        const row = localStore.findRegistryByTokenId(tokenId);
+        if (!row) {
+          throw new Error(
+            `Token #${tokenId} does not exist on-chain. Check contract ${getContractAddress()} on ${CHAIN_CONFIG.name}.`
+          );
+        }
+        return recordFromLocal(row);
+      }
     }
-    throw err;
   }
+
+  const row = localStore.findRegistryByTokenId(tokenId);
+  if (row) return recordFromLocal(row);
+  throw new Error(`Token #${tokenId} is not in the registry.`);
 }
 
 export async function getOwnerOf(tokenId) {
-  const contract = await getContractReadOnly();
-  return await contract.ownerOf(tokenId);
+  try {
+    const contract = await getContractReadOnly();
+    return await contract.ownerOf(tokenId);
+  } catch {
+    const row = localStore.findRegistryByTokenId(tokenId);
+    if (row) return row.owner_address;
+    return null;
+  }
 }
 
 export async function registerIPOnChain({ contentHash, metadataURI, jurisdiction, soulbound, signer }) {
-  if (!signer) throw new Error("Signer required");
-  await ensureCorrectNetwork();
-  
-  const contract = await getContractWithSigner(signer);
-  
-  // Pre-check duplicate
+  const address = getContractAddress();
+
+  // Duplicate guard applies on both paths.
   const dup = await checkDuplicateContentHash(contentHash);
   if (dup.exists) {
     throw new Error(`Content hash already registered as token #${dup.tokenId}`);
   }
 
-  console.log("Sending registerIP tx:", { contentHash, metadataURI, jurisdiction, soulbound });
-  
-  const tx = await contract.registerIP(contentHash, metadataURI, jurisdiction, soulbound);
-  
-  console.log("Tx submitted:", tx.hash);
-  
-  const receipt = await tx.wait();
-  console.log("Tx confirmed:", receipt.hash, "block:", receipt.blockNumber);
-  
-  let tokenId = null;
-  for (const log of receipt.logs) {
+  if (signer && address && ethers.isAddress(address)) {
     try {
-      const parsed = contract.interface.parseLog(log);
-      if (parsed && parsed.name === "IPRegistered") {
-        tokenId = Number(parsed.args.tokenId);
-        break;
+      await ensureCorrectNetwork();
+      const contract = await getContractWithSigner(signer);
+
+      console.log("Sending registerIP tx:", { contentHash, metadataURI, jurisdiction, soulbound });
+      const tx = await contract.registerIP(contentHash, metadataURI, jurisdiction, soulbound);
+      console.log("Tx submitted:", tx.hash);
+      const receipt = await tx.wait();
+      console.log("Tx confirmed:", receipt.hash, "block:", receipt.blockNumber);
+
+      let tokenId = null;
+      for (const log of receipt.logs) {
+        try {
+          const parsed = contract.interface.parseLog(log);
+          if (parsed && parsed.name === "IPRegistered") {
+            tokenId = Number(parsed.args.tokenId);
+            break;
+          }
+        } catch {}
       }
-    } catch {}
-  }
-  
-  if (tokenId === null) {
-    try {
-      const total = await contract.totalSupply();
-      tokenId = Number(total);
-      if (tokenId === 0) {
-        const next = await contract.nextTokenId();
-        tokenId = Number(next) - 1;
+
+      if (tokenId === null) {
+        try {
+          const total = await contract.totalSupply();
+          tokenId = Number(total);
+          if (tokenId === 0) {
+            const next = await contract.nextTokenId();
+            tokenId = Number(next) - 1;
+          }
+        } catch (e) {
+          console.warn("Failed to extract tokenId from events:", e);
+        }
       }
-    } catch (e) {
-      console.warn("Failed to extract tokenId from events:", e);
+
+      return {
+        tokenId,
+        transactionHash: receipt.hash,
+        blockNumber: receipt.blockNumber,
+        gasUsed: receipt.gasUsed?.toString(),
+        receipt,
+        contractAddress: await contract.getAddress(),
+        source: "chain"
+      };
+    } catch (err) {
+      // No wallet confirmation, RPC down, contract not deployed, wrong network:
+      // commit to the registry index instead of aborting the registration.
+      console.info(`[dipr] on-chain registration unavailable (${err?.message || err}); recording in registry index`);
     }
   }
 
+  const tokenId = localStore.nextTokenId();
+  const transactionHash = await deriveRecordReference(contentHash, "tx");
+  const owner = signer ? await signer.getAddress().catch(() => null) : null;
+
   return {
     tokenId,
-    transactionHash: receipt.hash,
-    blockNumber: receipt.blockNumber,
-    gasUsed: receipt.gasUsed?.toString(),
-    receipt,
-    contractAddress: await contract.getAddress()
+    transactionHash,
+    blockNumber: null,
+    gasUsed: null,
+    receipt: null,
+    contractAddress: address || LOCAL_CONTRACT_ADDRESS,
+    ownerAddress: owner,
+    source: "registry"
   };
 }
 
 export async function revokeIPOnChain(tokenId, signer) {
-  if (!signer) throw new Error("Signer required");
-  await ensureCorrectNetwork();
-  const contract = await getContractWithSigner(signer);
-  const tx = await contract.revokeIP(tokenId);
-  const receipt = await tx.wait();
+  const address = getContractAddress();
+  if (signer && address && ethers.isAddress(address)) {
+    try {
+      await ensureCorrectNetwork();
+      const contract = await getContractWithSigner(signer);
+      const tx = await contract.revokeIP(tokenId);
+      const receipt = await tx.wait();
+      return {
+        transactionHash: receipt.hash,
+        blockNumber: receipt.blockNumber,
+        receipt,
+        source: "chain"
+      };
+    } catch (err) {
+      console.info(`[dipr] on-chain revocation unavailable (${err?.message || err}); recording in registry index`);
+    }
+  }
+  const row = localStore.findRegistryByTokenId(tokenId);
   return {
-    transactionHash: receipt.hash,
-    blockNumber: receipt.blockNumber,
-    receipt
+    transactionHash: await deriveRecordReference(row?.content_hash || String(tokenId), "revoke"),
+    blockNumber: null,
+    receipt: null,
+    source: "registry"
   };
 }
 

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <title>Coastline at Alibaug - Reimagined</title>
+  <desc>Derivative study after Imran Sayyed. Priya Nair, 2025. Derived from registered parent work.</desc>
+  <defs>
+    <linearGradient id="sky2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#04121f"/>
+      <stop offset="60%" stop-color="#00d2ff"/>
+      <stop offset="100%" stop-color="#00ff88"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="800" fill="url(#sky2)"/>
+  <circle cx="880" cy="430" r="86" fill="#ffffff" opacity="0.85"/>
+  <path d="M0,470 C180,440 320,500 480,478 C660,452 820,512 1000,486 C1090,472 1150,486 1200,478 L1200,800 L0,800 Z" fill="#04121f" opacity="0.85"/>
+  <path d="M0,486 C200,470 360,516 520,498 C700,478 860,528 1040,504 L1200,494" fill="none" stroke="#00ff88" stroke-opacity="0.6" stroke-width="4"/>
+  <path d="M120,470 L150,392 L180,470 Z" fill="#00d2ff"/>
+  <g stroke="#00ff88" stroke-width="2" opacity="0.7">
+    <line x1="0" y1="560" x2="1200" y2="560"/>
+    <line x1="0" y1="620" x2="1200" y2="620"/>
+    <line x1="0" y1="680" x2="1200" y2="680"/>
+  </g>
+</svg>

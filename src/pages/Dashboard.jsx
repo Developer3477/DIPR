@@ -7,7 +7,7 @@ import Badge from "../components/Badge";
 import { CHAIN_CONFIG } from "../lib/constants";
 
 export default function Dashboard() {
-  const { address, isConnected, connect } = useWallet();
+  const { address, effectiveAddress, isConnected, connect } = useWallet();
   const [myRecords, setMyRecords] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -20,9 +20,10 @@ export default function Dashboard() {
         const s = await getRegistryStats();
         setStats(s);
         
-        if (address) {
+        {
+          const viewer = effectiveAddress;
           const { data } = await getIPRegistry({ limit: 100 });
-          const mine = data.filter(r => r.owner_address?.toLowerCase() === address.toLowerCase() || r.creator_address?.toLowerCase() === address.toLowerCase());
+          const mine = (data || []).filter(r => r.owner_address?.toLowerCase() === viewer?.toLowerCase() || r.creator_address?.toLowerCase() === viewer?.toLowerCase());
           setMyRecords(mine);
 
           // Verify on-chain ownership
@@ -42,25 +43,14 @@ export default function Dashboard() {
       }
     }
     load();
-  }, [address]);
-
-  if (!isConnected) {
-    return (
-      <div className="max-w-4xl mx-auto px-6 py-20 text-center">
-        <div className="p-10 rounded-[24px] bg-[#10152b] border border-[#1e2a52]">
-          <h2 className="text-2xl font-bold text-white">Connect Wallet for Dashboard</h2>
-          <button onClick={connect} className="mt-6 px-8 py-3 rounded-xl bg-[#6c5ce7] text-white font-bold">Connect MetaMask</button>
-        </div>
-      </div>
-    );
-  }
+  }, [address, effectiveAddress]);
 
   return (
     <div className="max-w-[1600px] mx-auto px-6 py-8">
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-3xl font-bold text-white">Dashboard</h1>
-          <p className="text-sm text-[#8892b0] font-mono mt-1">{address}</p>
+          <p className="text-sm text-[#8892b0] font-mono mt-1">{address || effectiveAddress}</p>
         </div>
         <div className="flex gap-2">
           <Badge type="onchain">POLYGON AMOY</Badge>
