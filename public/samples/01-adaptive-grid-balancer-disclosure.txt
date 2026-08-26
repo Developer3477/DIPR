@@ -1,0 +1,28 @@
+PATENT DISCLOSURE - ADAPTIVE GRID BALANCER FOR DISTRIBUTED SOLAR ARRAYS
+
+Applicant: Aarav Mehta
+Filing reference: DIPR/IN/PD/2025/0417
+Jurisdiction: IN - India
+
+CLAIM 1
+A method for balancing load across a distributed photovoltaic array comprising a
+plurality of string inverters, wherein each inverter publishes a rolling
+impedance estimate to a shared coordinator, and the coordinator reallocates
+phase duty in proportion to the inverse of measured impedance drift.
+
+CLAIM 2
+The method of claim 1, wherein the coordinator degrades gracefully to a
+gossip-mode allocation when fewer than three inverters are reachable, and
+re-converges within two duty cycles upon reconnection.
+
+CLAIM 3
+The method of claim 1, wherein impedance estimates are signed by each inverter's
+device key and rejected when the signature does not resolve to the roster.
+
+TECHNICAL EFFECT
+Reduces curtailment under partial shading by 11-14% relative to fixed-duty
+string balancing, measured across 40 days of rooftop deployment in Pune.
+
+Prior art considered: US20190288501A1, EP3419134A1, IN202121033445.
+This disclosure is submitted for the purpose of establishing a verifiable
+priority timestamp for the claims recited above.

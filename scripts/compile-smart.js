@@ -1,0 +1,162 @@
+import fs from "fs";
+import path from "path";
+import solc from "solc";
+import { fileURLToPath } from "url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const contractPath = path.join(__dirname, "../contracts/DIPRRegistry.sol");
+const source = fs.readFileSync(contractPath, "utf8");
+
+function resolveImport(importPath, fromFile) {
+  // fromFile is absolute path of file doing the import
+  if (importPath.startsWith("@")) {
+    const full = path.join(__dirname, "../node_modules", importPath);
+    if (fs.existsSync(full)) return full;
+  }
+  // Relative
+  const dir = path.dirname(fromFile);
+  const resolved = path.resolve(dir, importPath);
+  if (fs.existsSync(resolved)) return resolved;
+  // Try node_modules/@openzeppelin/contracts as base for nested relative
+  // For files inside @openzeppelin, relative imports should be resolved relative to that file, which we already did
+  return null;
+}
+
+function collect(fromFile, content, collected = new Map()) {
+  const importRegex = /import\s+(?:[^'"]+\s+from\s+)?["']([^"']+)["'];/g;
+  let match;
+  while ((match = importRegex.exec(content)) !== null) {
+    const impPath = match[1];
+    const resolved = resolveImport(impPath, fromFile);
+    if (!resolved) {
+      console.warn(`Could not resolve ${impPath} from ${fromFile}`);
+      continue;
+    }
+    if (collected.has(resolved)) continue;
+    const fileContent = fs.readFileSync(resolved, "utf8");
+    collected.set(resolved, fileContent);
+    collect(resolved, fileContent, collected);
+  }
+  return collected;
+}
+
+const collected = collect(contractPath, source);
+console.log(`Collected ${collected.size} dependencies`);
+
+const sources = {
+  "contracts/DIPRRegistry.sol": { content: source }
+};
+
+// Map collected files to keys that solc will recognize
+// For solc, we need to provide sources with keys that match import paths
+// The easiest: use relative paths from node_modules and also absolute handling via import callback
+
+for (const [absPath, content] of collected.entries()) {
+  // Make key relative to node_modules if inside it, else relative to project root
+  let key;
+  if (absPath.includes("node_modules")) {
+    key = path.relative(path.join(__dirname, "../node_modules"), absPath);
+  } else {
+    key = path.relative(path.join(__dirname, ".."), absPath);
+  }
+  sources[key] = { content };
+  // Also store absolute for fallback
+  sources[absPath] = { content };
+}
+
+console.log("Total sources for solc:", Object.keys(sources).length);
+
+const input = {
+  language: "Solidity",
+  sources,
+  settings: {
+    optimizer: { enabled: true, runs: 200 },
+    evmVersion: "cancun",
+    outputSelection: {
+      "*": {
+        "*": ["abi", "evm.bytecode", "evm.deployedBytecode"]
+      }
+    }
+  }
+};
+
+console.log("Compiling with", solc.version());
+
+// Use import callback for any missing
+function importCallback(importPath) {
+  // Try sources first
+  if (sources[importPath]) {
+    return { contents: sources[importPath].content };
+  }
+  // Try node_modules
+  const full = path.join(__dirname, "../node_modules", importPath);
+  if (fs.existsSync(full)) {
+    return { contents: fs.readFileSync(full, "utf8") };
+  }
+  // Try relative to contracts
+  const rel = path.resolve(path.join(__dirname, "../contracts"), importPath);
+  if (fs.existsSync(rel)) {
+    return { contents: fs.readFileSync(rel, "utf8") };
+  }
+  return { error: `File not found: ${importPath}` };
+}
+
+const output = JSON.parse(solc.compile(JSON.stringify(input), { import: importCallback }));
+
+if (output.errors) {
+  const errors = output.errors.filter(e => e.severity === "error");
+  const warnings = output.errors.filter(e => e.severity !== "error");
+  warnings.forEach(w => console.warn(w.formattedMessage));
+  if (errors.length > 0) {
+    errors.forEach(e => console.error(e.formattedMessage));
+    process.exit(1);
+  }
+}
+
+const contractFile = output.contracts["contracts/DIPRRegistry.sol"];
+if (!contractFile || !contractFile["DIPRRegistry"]) {
+  console.error("Not found, keys:", Object.keys(output.contracts));
+  process.exit(1);
+}
+
+const compiled = contractFile["DIPRRegistry"];
+const abi = compiled.abi;
+const bytecode = compiled.evm.bytecode.object;
+
+console.log("✅ Success - ABI:", abi.length, "Bytecode:", bytecode.length);
+
+const artifactsDir = path.join(__dirname, "../artifacts/contracts/DIPRRegistry.sol");
+fs.mkdirSync(artifactsDir, { recursive: true });
+
+const artifact = {
+  _format: "hh-sol-artifact-1",
+  contractName: "DIPRRegistry",
+  sourceName: "contracts/DIPRRegistry.sol",
+  abi,
+  bytecode: "0x" + bytecode,
+  deployedBytecode: "0x" + compiled.evm.deployedBytecode.object,
+  linkReferences: {},
+  deployedLinkReferences: {}
+};
+
+fs.writeFileSync(path.join(artifactsDir, "DIPRRegistry.json"), JSON.stringify(artifact, null, 2));
+
+const frontendDir = path.join(__dirname, "../src/lib");
+fs.mkdirSync(frontendDir, { recursive: true });
+
+const frontendConfig = `// Auto-generated by local compile - ${new Date().toISOString()}
+export const CONTRACT_ADDRESS = "";
+export const CHAIN_ID = 80002;
+export const DEPLOYMENT_TX = "";
+export const NETWORK_NAME = "amoy";
+export const EXPLORER_URL = "https://amoy.polygonscan.com";
+
+export const CONTRACT_ABI = ${JSON.stringify(abi, null, 2)};
+`;
+
+fs.writeFileSync(path.join(frontendDir, "contractConfig.js"), frontendConfig);
+fs.writeFileSync(path.join(frontendDir, "contract.json"), JSON.stringify({ address: "", chainId: 80002, network: "amoy", abi }, null, 2));
+
+console.log("Saved artifacts");

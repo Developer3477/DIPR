@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <title>Coastline at Alibaug</title>
+  <desc>Digital vector study, dusk palette. Imran Sayyed, 2025.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2b1b4d"/>
+      <stop offset="55%" stop-color="#6c5ce7"/>
+      <stop offset="100%" stop-color="#ff9a9e"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#00b8e6"/>
+      <stop offset="100%" stop-color="#070a14"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="800" fill="url(#sky)"/>
+  <circle cx="880" cy="430" r="86" fill="#ffd76f" opacity="0.9"/>
+  <path d="M0,470 C180,440 320,500 480,478 C660,452 820,512 1000,486 C1090,472 1150,486 1200,478 L1200,800 L0,800 Z" fill="url(#sea)"/>
+  <path d="M0,486 C200,470 360,516 520,498 C700,478 860,528 1040,504 L1200,494" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="3"/>
+  <path d="M120,470 L150,392 L180,470 Z" fill="#1b1030"/>
+  <path d="M148,392 L148,368 L186,378 L148,388 Z" fill="#ff9a9e"/>
+</svg>
